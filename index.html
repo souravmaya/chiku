@@ -199,18 +199,27 @@ const isPub = () => !!S && S.code === PUBLIC_CODE;
 const roomText = () => isPub() ? 'Public room' : 'Room: ' + S.code;
 
 // sessionStorage is erased by the browser when the tab is closed
-function save() { try { sessionStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+// Session survives a closed tab for 2 minutes
+const REJOIN_MS = 120000;
+let lastBeat = 0;
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), s: S })); lastBeat = Date.now(); } catch (e) {}
+}
+// Refreshes the "last seen" time while the tab is open
+function beat() { if (S && Date.now() - lastBeat > 5000) save(); }
 function load() {
   try {
-    const s = JSON.parse(sessionStorage.getItem(KEY));
-    if (!s || !s.chats) return null;
+    const w = JSON.parse(localStorage.getItem(KEY));
+    if (!w || !w.s || !w.s.chats) return null;
+    if (Date.now() - w.at > REJOIN_MS) { wipe(); return null; }   // older than 2 minutes: start fresh
+    const s = w.s;
     delete s.chats.all; delete s.unread.all;
     if (!s.sel || s.sel === 'all') s.sel = null;
     Object.keys(s.chats).forEach(k => { s.chats[k] = s.chats[k].filter(m => !m.pending); });
     return s;
   } catch (e) { return null; }
 }
-function wipe() { try { sessionStorage.removeItem(KEY); } catch (e) {} }
+function wipe() { try { localStorage.removeItem(KEY); } catch (e) {} }
 
 // Talks to the Google Apps Script backend (Code.gs) from GitHub Pages
 const APP_URL = 'https://script.google.com/macros/s/AKfycbxcU-z4CUFAX-JieLtlYyp2akzQGkW4vpEzhKmgMlU6AAYV2wQKDyBI33Ifsvdx-9lW/exec';
@@ -498,6 +507,7 @@ async function poll(kick) {
     const r = await call('sync', me.code, me.id, me.last, Date.now() - typedAt < 2500, targetId() || '', kick === true ? 0 : 1);
     if (S !== me || g !== gen) return;
     fails = 0;
+    beat();
     if (r.replaced) {
       S = null; users = []; groups = []; wipe(); document.title = 'Hidden Bonding';
       $('chat').hidden = true; $('join').hidden = false; $('send').disabled = true;
